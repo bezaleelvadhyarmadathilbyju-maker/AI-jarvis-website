@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Nexo</title>
+<style>
+:root{--bg:#03070d;--panel:#0a1522;--line:#17324a;--text:#d6eaf5;--dim:#6f8ca0}
+body{--c:#6ee7ff;--k:1}
+body[data-mood=happy]{--c:#7dffb2;--k:1.6}
+body[data-mood=excited]{--c:#ff7ad9;--k:2.6}
+body[data-mood=serious]{--c:#8aa4ff;--k:.6}
+body[data-mood=alert]{--c:#ff5c5c;--k:3}
+body[data-mood=playful]{--c:#ffd166;--k:2}
+body[data-state=thinking]{--c:#ffb347;--k:2.2}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:radial-gradient(ellipse at 50% 45%,#0b2236 0%,var(--bg) 70%);color:var(--text);font-family:"Segoe UI",system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;justify-content:space-between;padding:14px 22px;color:var(--dim);font-size:14px}
+main{flex:1;display:grid;place-items:center;min-height:0}
+.orb{width:min(50vh,80vw);aspect-ratio:1;cursor:pointer}
+svg{width:100%;height:100%;overflow:visible}
+.ring{transform-origin:200px 200px;fill:none;stroke:var(--c);transition:stroke .4s}
+.r1{stroke-width:1.5;stroke-dasharray:4 10;animation:spin calc(40s / var(--k)) linear infinite}
+.r2{stroke-width:3;stroke-dasharray:90 40 20 40;animation:spin calc(18s / var(--k)) linear infinite reverse}
+.r3{stroke-width:1;stroke-dasharray:2 6;animation:spin calc(25s / var(--k)) linear infinite}
+.r4{stroke-width:5;stroke-dasharray:120 200;stroke-linecap:round;animation:spin calc(7s / var(--k)) linear infinite}
+.core{fill:var(--c);transform-origin:200px 200px;filter:drop-shadow(0 0 22px var(--c));transition:fill .4s;animation:breathe calc(4s / var(--k)) ease-in-out infinite}
+.halo{fill:var(--c);opacity:.08;transform-origin:200px 200px;transition:fill .4s;animation:breathe calc(4s / var(--k)) ease-in-out infinite}
+body[data-state=speaking] .core{animation-duration:calc(1.1s / var(--k))}
+body[data-state=listening] .core{animation-duration:.8s}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes breathe{50%{transform:scale(1.08)}}
+#panel{position:fixed;left:18px;top:56px;width:230px;font-size:13px;color:var(--dim)}
+#panel h2{font-size:13px;font-weight:600;margin:0 0 8px}
+#wins{list-style:none;margin:0;padding:0}
+#wins li{padding:4px 0 4px 10px;border-left:2px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#wins li.on{color:var(--c);border-left-color:var(--c)}
+#sub{position:fixed;left:50%;bottom:15vh;transform:translateX(-50%);width:min(820px,90vw);text-align:center;font-size:clamp(18px,2.6vw,28px);line-height:1.4;text-shadow:0 0 18px var(--c);transition:opacity .4s;opacity:0}
+#sub.dim{color:var(--dim);text-shadow:none}
+form{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);width:min(680px,94vw);display:flex;gap:8px;transition:opacity .3s,transform .3s}
+body:not([data-state=idle]) form{opacity:0;pointer-events:none;transform:translateX(-50%) translateY(14px)}
+input{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:22px;padding:12px 18px;font-size:16px;outline:none}
+button{background:var(--panel);border:1px solid var(--line);color:var(--c);border-radius:22px;padding:0 20px;font-size:15px;cursor:pointer}
+button:hover{border-color:var(--c)}
+input:focus-visible,button:focus-visible{outline:2px solid var(--c);outline-offset:2px}
+@media (max-width:760px){#panel{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</head>
+<body data-state="idle" data-mood="calm">
+<header><span>Nexo</span><span id="clock"></span></header>
+<aside id="panel"><h2>Open windows</h2><ul id="wins"></ul></aside>
+<main><div class="orb" id="orb" title="Click to talk">
+<svg viewBox="0 0 400 400" aria-hidden="true">
+ <circle class="halo" cx="200" cy="200" r="190"/>
+ <circle class="ring r1" cx="200" cy="200" r="185"/>
+ <circle class="ring r2" cx="200" cy="200" r="155"/>
+ <circle class="ring r3" cx="200" cy="200" r="125"/>
+ <circle class="ring r4" cx="200" cy="200" r="100"/>
+ <circle class="core" cx="200" cy="200" r="48"/>
+</svg></div></main>
+<div id="sub" aria-live="polite"></div>
+<form id="form">
+ <button type="button" id="mic">Talk</button>
+ <input id="input" placeholder="Type a message or click Talk" autocomplete="off">
+ <button type="submit">Send</button>
+</form>
+<script>
+const $ = id => document.getElementById(id), B = document.body, subEl = $('sub');
+const MOODS = {calm:[1,.95], happy:[1.1,1.1], excited:[1.2,1.2], serious:[.92,.8], alert:[1.15,1], playful:[1.15,1.25]};
+let mood = 'calm', gen = 0, pending = 0, streaming = false, hideT;
+
+function setState(s){ B.dataset.state = s; }
+function setMood(m){ mood = MOODS[m] ? m : 'calm'; B.dataset.mood = mood; }
+function sub(t, dim){
+  clearTimeout(hideT);
+  subEl.textContent = t; subEl.classList.toggle('dim', !!dim); subEl.style.opacity = t ? 1 : 0;
+}
+function finish(){
+  if (!streaming && pending === 0){ setState('idle'); hideT = setTimeout(() => sub(''), 3500); }
+}
+setInterval(() => $('clock').textContent = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}), 1000);
+
+function say(s, g){
+  const u = new SpeechSynthesisUtterance(s), [r, p] = MOODS[mood];
+  u.rate = r; u.pitch = p * 0.9;
+  const v = speechSynthesis.getVoices().find(v => /Ryan|George|Guy|UK English Male|Daniel/i.test(v.name));
+  if (v) u.voice = v;
+  pending++;
+  u.onstart = () => { if (g === gen){ setState('speaking'); sub(s); } };
+  u.onend = u.onerror = () => { if (g === gen){ pending--; finish(); } };
+  speechSynthesis.speak(u);
+}
+
+async function send(text){
+  text = text.trim(); if (!text) return;
+  const g = ++gen; speechSynthesis.cancel(); pending = 0; streaming = true;
+  setState('thinking'); sub(text, true);
+  let buf = '', tagDone = false;
+  try {
+    const r = await fetch('/chat', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text})});
+    const rd = r.body.getReader(), dec = new TextDecoder();
+    for (;;){
+      const {done, value} = await rd.read();
+      if (done || g !== gen) break;
+      buf += dec.decode(value, {stream:true});
+      if (!tagDone){
+        const m = buf.match(/^\s*\[(\w+)\]\s*/);
+        if (m){ setMood(m[1].toLowerCase()); buf = buf.slice(m[0].length); tagDone = true; }
+        else if (buf.trim().length > 12 || /^\s*[^\[\s]/.test(buf)){ setMood('calm'); tagDone = true; }
+        else continue;
+      }
+      let m;
+      while ((m = buf.match(/^([\s\S]+?[.!?])\s+/))){ say(m[1].trim(), g); buf = buf.slice(m[0].length); }
+    }
+    if (g === gen && buf.trim()) say(buf.trim(), g);
+  } catch (e) { if (g === gen) sub("Can't reach the Jarvis server. Is it running?"); }
+  if (g === gen){ streaming = false; finish(); }
+}
+
+$('form').onsubmit = e => { e.preventDefault(); const t = $('input').value; $('input').value = ''; send(t); };
+
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+if (SR){
+  rec = new SR(); rec.lang = 'en-US'; rec.interimResults = true;
+  rec.onresult = e => {
+    const t = [...e.results].map(r => r[0].transcript).join('');
+    sub(t, true);
+    if (e.results[e.results.length - 1].isFinal) send(t);
+  };
+  rec.onerror = () => { setState('idle'); sub(''); };
+  rec.onend = () => { if (B.dataset.state === 'listening'){ setState('idle'); sub(''); } };
+}
+function talk(){
+  if (!rec){ sub('Voice input needs Chrome or Edge. You can still type.'); return; }
+  gen++; streaming = false; pending = 0; speechSynthesis.cancel();
+  setMood('calm'); setState('listening'); sub('Listening...', true);
+  try { rec.start(); } catch (e) {}
+}
+$('mic').onclick = talk; $('orb').onclick = talk;
+
+async function refresh(){
+  try {
+    const d = await (await fetch('/windows')).json();
+    $('wins').replaceChildren(...d.windows.map(t => {
+      const li = document.createElement('li'); li.textContent = t;
+      if (t === d.active) li.className = 'on';
+      return li;
+    }));
+  } catch (e) {}
+}
+refresh(); setInterval(refresh, 3000);
+speechSynthesis.getVoices();
+</script>
+<style>
+header{position:relative}
+header,#panel,#sub,form{z-index:2}
+#net{position:fixed;inset:0;width:100%;height:100%;z-index:0;cursor:pointer}
+#sub{bottom:20vh}
+</style>
+<script>
+(() => {
+const orb = document.getElementById('orb'); orb.style.display = 'none';
+const cv = document.createElement('canvas'), cx = cv.getContext('2d');
+cv.id = 'net'; document.body.prepend(cv); cv.onclick = () => talk();
+let W, H, dpr;
+function fit(){ dpr = devicePixelRatio || 1; W = cv.width = innerWidth * dpr; H = cv.height = innerHeight * dpr; }
+fit(); addEventListener('resize', fit);
+const N = 240, P = [], S = [];
+for (let i = 0; i < N; i++){ const y = 1 - 2 * (i + .5) / N, r = Math.sqrt(1 - y * y), a = i * 2.39996;
+  P.push({x: Math.cos(a) * r, y, z: Math.sin(a) * r, s: Math.random() * 6.28, f: .5 + Math.random()}); }
+for (let i = 0; i < 70; i++){ const a = Math.random() * 6.28, b = Math.acos(2 * Math.random() - 1), d = 1.3 + Math.random() * 1.4;
+  S.push({x: d * Math.sin(b) * Math.cos(a), y: d * Math.cos(b), z: d * Math.sin(b) * Math.sin(a)}); }
+const target = {idle: .15, listening: .45, thinking: .7, speaking: 1};
+let rot = 0, en = .15;
+function draw(t){
+  const cs = getComputedStyle(B), st = B.dataset.state;
+  const k = parseFloat(cs.getPropertyValue('--k')) || 1, col = cs.getPropertyValue('--c').trim() || '#6ee7ff';
+  let tg = target[st] || .15;
+  if (st === 'speaking') tg = .6 + .4 * Math.abs(Math.sin(t / 90) * Math.sin(t / 230 + 1));
+  en += (tg - en) * .07; rot += (.002 + .004 * en) * k;
+  const base = Math.min(W, H) * (.16 + .07 * en), ox = W / 2, oy = H * .42;
+  cx.globalCompositeOperation = 'source-over'; cx.clearRect(0, 0, W, H);
+  cx.globalCompositeOperation = 'lighter';
+  const g = cx.createRadialGradient(ox, oy, 0, ox, oy, base * 1.6);
+  g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+  cx.globalAlpha = .10 + .12 * en; cx.fillStyle = g; cx.fillRect(0, 0, W, H);
+  const c1 = Math.cos(rot), s1 = Math.sin(rot), c2 = .94, s2 = .34;
+  const proj = (x, y, z) => {
+    const X = x * c1 + z * s1, Z = -x * s1 + z * c1, Y = y * c2 - Z * s2, Z2 = y * s2 + Z * c2, q = 3 / (3 - Z2);
+    return {X, Y, Z: Z2, px: ox + X * base * q, py: oy + Y * base * q, q};
+  };
+  const pts = P.map(p => { const m = 1 + .4 * en * Math.sin(t / 260 * p.f + p.s); return proj(p.x * m, p.y * m, p.z * m); });
+  cx.strokeStyle = col; cx.lineWidth = dpr * .8;
+  for (let i = 0; i < N; i++){ const a = pts[i];
+    for (let j = i + 1; j < N; j++){ const b = pts[j], dx = a.X - b.X, dy = a.Y - b.Y, dz = a.Z - b.Z, d = dx * dx + dy * dy + dz * dz;
+      if (d < .25){ cx.globalAlpha = (1 - d / .25) * .55 * (.5 + .5 * en) * ((a.Z + b.Z) / 2 + 1.5) / 3;
+        cx.beginPath(); cx.moveTo(a.px, a.py); cx.lineTo(b.px, b.py); cx.stroke(); } } }
+  cx.fillStyle = col;
+  for (const p of pts){ cx.globalAlpha = Math.min(1, .35 + .6 * (p.Z + 1.4) / 2.8);
+    cx.beginPath(); cx.arc(p.px, p.py, (1 + 1.4 * p.q) * dpr, 0, 6.2832); cx.fill(); }
+  const sc = 1 + .5 * en;
+  for (const p of S){ const q = proj(p.x * sc, p.y * sc, p.z * sc); cx.globalAlpha = .45;
+    cx.beginPath(); cx.arc(q.px, q.py, 1.1 * dpr, 0, 6.2832); cx.fill(); }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>
